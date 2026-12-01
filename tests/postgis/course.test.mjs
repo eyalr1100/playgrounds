@@ -22,6 +22,21 @@ describe('every check depends only on its own run', () => {
   });
 });
 
+// Two tables are paired with JOIN ... ON, never a comma: a comma join gets the JOIN tip, even when its rows are right.
+describe('a comma join never completes a mission', () => {
+  const tries = [[3, 1, "SELECT w.name FROM wells w, zones z WHERE z.name = 'Whispering Woods' AND ST_Contains(z.geom, w.geom);"],
+    [4, 3, "SELECT w.name FROM wells w, places p WHERE p.name = 'Lighthouse' ORDER BY w.geom <-> p.geom LIMIT 3;"],
+    [5, 0, 'SELECT t.name, z.name FROM trails t, zones z WHERE ST_Intersects(t.geom, z.geom);']];
+  for (const [ci, mi, s] of tries) it(`${ci}.${mi}`, () => {
+    const m = PQ.CH[ci].missions[mi];
+    assert.equal(PQ.reference(s).rows.length, PQ.reference(m.answer).rows.length, 'the comma query gives the same rows');
+    assert.match(String(PQ.runMission(m, s)), /JOIN \.\.\. ON/);
+  });
+  it('every answer pairs tables without a comma', () => {
+    for (const { m, ci, mi } of flat) assert.ok(!/\bFROM\s+\w+\s+\w+\s*,/i.test(m.answer), `${ci}.${mi}`);
+  });
+});
+
 // Code in prose: PostGIS functions and SQL keywords in learner text are <code>.
 const prose = h => String(h).replace(/<code>.*?<\/code>|<kbd>.*?<\/kbd>/gs, '§').replace(/<[^>]+>/g, ' ');
 const RULES = [
@@ -53,11 +68,11 @@ const FIRST = {
   SRID: [/\bSRID\b/, 1, 3], 4326: [/4326/, 1, 3], ST_MakePoint: [/ST_MakePoint/, 1, 4], ST_SetSRID: [/ST_SetSRID/, 1, 4], ST_GeomFromText: [/ST_GeomFromText/, 1, 5],
   LINESTRING: [/LINESTRING/, 2, 0], ST_Length: [/ST_Length/, 2, 1], POLYGON: [/POLYGON/, 2, 2], ring: [/\bring\b/i, 2, 2],
   ST_Area: [/ST_Area/, 2, 3], round: [/round\(/, 2, 3], numeric: [/numeric/, 2, 3], ST_Centroid: [/ST_Centroid/, 2, 4], ST_GeometryType: [/ST_GeometryType/, 2, 5],
-  AND: [/\bAND\b/, 3, 1], ST_Contains: [/ST_Contains/, 3, 1], ST_Within: [/ST_Within/, 3, 2], ST_Intersects: [/ST_Intersects/, 3, 3],
+  AND: [/\bAND\b/, 3, 4], ST_Contains: [/ST_Contains/, 3, 0], JOIN: [/\bJOIN\b/, 3, 0], ST_Within: [/ST_Within/, 3, 2], ST_Intersects: [/ST_Intersects/, 3, 3],
   NOT: [/\bNOT\b/, 3, 4], interior: [/\binterior\b/i, 3, 4], ST_Touches: [/ST_Touches/, 3, 5], '<>': [/<>/, 3, 6],
-  ST_Distance: [/ST_Distance\b/, 4, 0], ST_DistanceSphere: [/ST_DistanceSphere/, 4, 1], 'nearest neighbour': [/nearest neighbour/i, 4, 2],
+  subquery: [/subquery/i, 4, 0], ST_Distance: [/ST_Distance\b/, 4, 0], ST_DistanceSphere: [/ST_DistanceSphere/, 4, 1], 'nearest neighbour': [/nearest neighbour/i, 4, 2],
   '<->': [/<->/, 4, 3], 'spatial index': [/spatial index/i, 4, 3], ST_DWithin: [/ST_DWithin/, 4, 4], ST_Buffer: [/ST_Buffer/, 4, 5],
-  JOIN: [/\bJOIN\b/, 5, 0], 'GROUP BY': [/GROUP BY/, 5, 1], 'LEFT JOIN': [/LEFT JOIN/, 5, 2], NULL: [/\bNULL\b/, 5, 2],
+  'spatial join': [/spatial join/i, 5, 0], 'GROUP BY': [/GROUP BY/, 5, 1], 'LEFT JOIN': [/LEFT JOIN/, 5, 2], NULL: [/\bNULL\b/, 5, 2],
   ST_Collect: [/ST_Collect/, 5, 3], MultiPoint: [/multipoint/i, 5, 3], ST_ConvexHull: [/ST_ConvexHull/, 5, 4],
   OVER: [/\bOVER\b/, 6, 0], 'window function': [/window function/i, 6, 0], ST_ClusterKMeans: [/ST_ClusterKMeans/, 6, 0], cluster: [/\bcluster/i, 6, 0],
   WITH: [/\bWITH\b/, 6, 1], ST_ClusterDBSCAN: [/ST_ClusterDBSCAN|DBSCAN/, 6, 2], 'IS NULL': [/IS NULL/, 6, 3],

@@ -144,9 +144,10 @@ const HAS={where:'Keep only some rows with <code>WHERE</code>.',order:'Sort the 
   join:'Pair the tables with <code>JOIN ... ON</code>.',left:'Keep every zone, even one with no well, with <code>LEFT JOIN</code>.',group:'Make one row per group with <code>GROUP BY</code>.',
   with:'Name the first query with <code>WITH ... AS (...)</code> and read from it.',over:'A cluster function needs <code>OVER ()</code> after it.',star:'Ask for every column with <code>*</code>.',
   alias:'Give the column a name with <code>AS</code>.',named:'Name the settings with <code>:=</code>, as in <code>eps := 0.01</code>.'};
-/* PQ.need({calls, has, reads, ordered, extra, tip}): the usual check. In order: the tables it must read, the functions
+/* PQ.need({calls, has, reads, ordered, extra, tip}): the usual check. In order: no comma join, the tables it must read, the functions
    it must call (the lesson), the clauses it must use, then the rows themselves. extra(c) adds a mission's own test. */
 PQ.need=o=>c=>{
+  if(c.has('comma'))return 'Pair two tables with <code>JOIN ... ON</code>, not a comma between them: the comma pairs every row with every row and leaves the real condition hidden in the <code>WHERE</code>.';
   for(const t of o.reads||[])if(!c.reads(t))return 'Read the table <code>'+t+'</code>: put it after <code>FROM</code>.';
   for(const f of o.calls||[])if(!c.calls(f))return 'Use <code>'+PQ.pretty(f)+'</code> in your query: this mission is about it.';
   for(const h of o.has||[])if(!c.has(h))return HAS[h]||('Use '+h+'.');
