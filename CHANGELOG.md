@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/eyalr1100/playgrounds/compare/v0.2.0...v0.2.1) (2026-12-02)
+
+
+### Bug fixes
+
+* **postgis:** pair tables with JOIN and subqueries instead of commas ([#4](https://github.com/eyalr1100/playgrounds/issues/4)) ([8f21d3d](https://github.com/eyalr1100/playgrounds/commit/8f21d3da211cf969f823fbe7a94c713652489915))
+
 ## [0.2.0](https://github.com/eyalr1100/playgrounds/compare/v0.1.0...v0.2.0) (2026-11-26)
 
 
