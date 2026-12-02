@@ -192,7 +192,7 @@ function parse(src){
   }
   function primary(){
     const t=peek();
-    if(t.t==='num'){p++;return {t:'lit',v:t.v,ty:t.int?(Math.abs(t.v)<=2147483647?'integer':'bigint'):'numeric',pos:t.pos};}
+    if(t.t==='num'){p++;return {t:'lit',v:t.v,ty:t.int?(Math.abs(t.v)<=2147483647?'integer':'bigint'):'numeric',pos:t.pos,raw:t.raw};}
     if(t.t==='str'){p++;return {t:'lit',v:t.v,ty:'unknown',pos:t.pos};}
     if(t.t==='op'&&t.v==='('){
       p++;

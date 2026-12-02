@@ -49,9 +49,44 @@ describe('SQL', () => {
   it('prints values the way psql does', () => {
     assert.equal(q("SELECT ST_GeomFromText('POINT(1 2)', 4326);"), '0101000020E6100000000000000000F03F0000000000000040');
     assert.equal(q('SELECT ST_MakePoint(1, 2);'), '0101000000000000000000F03F0000000000000040');
-    assert.equal(q('SELECT 1 = 1, 7 / 2, 7.0 / 2;'), 't|3|3.5');
+    assert.equal(q('SELECT 1 = 1, 7 / 2, 7.0 / 2;'), 't|3|3.5000000000000000');
     assert.equal(PQ.showFloat(0.00008), '8e-05');
     assert.equal(q('SELECT NULL IS NULL, NULL = NULL;'), 't|');
+  });
+  it('keeps the scale of numeric values, as psql shows them', () => {
+    assert.equal(q("SELECT round(ST_Area(geom)::numeric, 4) FROM zones WHERE name = 'Whispering Woods';"), '0.0020');
+    assert.equal(q('SELECT 7.0, 0.10 + 0.2, 1.5 * 2.25, 10 % 3.0, round(2.5), -1.50;'), '7.0|0.30|3.375|1.0|3|-1.50');
+    assert.equal(q('SELECT 1 / 8.0, 10 / 4.0, 0.002 / 2;'), '0.12500000000000000000|2.5000000000000000|0.00100000000000000000');
+    assert.equal(q('SELECT avg(depth_m) FROM wells WHERE depth_m IN (8, 9);'), '8.5000000000000000');
+    assert.equal(q("SELECT 2.50::text || 'x', '3.10'::numeric, 0.5::float8, 7::numeric;"), '2.50x|3.10|0.5|7');
+    assert.equal(q('SELECT 1.50 = 1.5, count(DISTINCT x) FROM (SELECT 1.5 AS x) a, (SELECT 1.50 AS y) b;'), 't|1');
+  });
+  it('reads a quoted literal as the other side\'s type in IS DISTINCT FROM', () => {
+    assert.equal(q("SELECT 1 IS DISTINCT FROM '1', 1 IS NOT DISTINCT FROM '1', 1 IS DISTINCT FROM NULL, NULL IS NOT DISTINCT FROM NULL;"), 'f|t|t|t');
+    assert.equal(q("SELECT 1.0 IS DISTINCT FROM 1, 'a' IS DISTINCT FROM 'b';"), 'f|t');
+    assert.equal(err("SELECT 1 IS DISTINCT FROM 'x'"), 'invalid input syntax for type integer: "x"');
+  });
+  it('lets a JOIN ... ON name only the tables joined so far', () => {
+    const e = s => { const r = PQ.run(PQ.freshDb(), s); assert.equal(r.ok, false, s); return r.error; };
+    for (const j of ['JOIN', 'LEFT JOIN']) {
+      const x = e(`SELECT w.name FROM wells w ${j} places p ON ST_DWithin(w.geom, z.geom, 0.1) JOIN zones z ON true;`);
+      assert.equal(x.message, 'missing FROM-clause entry for table "z"');
+      assert.equal(x.hint, 'Table "z" is joined after this ON, so this ON cannot use it yet.');
+    }
+    assert.equal(e('SELECT 1 FROM places p, wells w JOIN zones z ON ST_Contains(z.geom, p.geom);').message, 'invalid reference to FROM-clause entry for table "p"');
+    assert.equal(e('SELECT 1 FROM wells w JOIN places p ON depth_m > 1 JOIN zones z ON true WHERE area > 0;').message, 'column "area" does not exist');
+    assert.equal(e('SELECT 1 FROM places p, wells w JOIN zones z ON ST_Contains(z.geom, p.geom);').hint, 'There is an entry for table "p", but it cannot be referenced from this part of the query.');
+    assert.equal(e('SELECT w.name FROM wells w JOIN zones z ON z.id = p.id JOIN places p ON p.id = w.id;').message, 'missing FROM-clause entry for table "p"');
+    const later = e('SELECT 1 FROM places p JOIN zones z ON depth_m > 1 JOIN wells w ON true;');
+    assert.equal(later.message, 'column "depth_m" does not exist');
+    assert.equal(later.hint, 'There is a column named "depth_m" in table "w", but it is joined after this ON, so this ON cannot use it yet.');
+    assert.equal(q('SELECT count(*) FROM wells w JOIN zones z ON ST_Contains(z.geom, w.geom) JOIN places p ON ST_Within(p.geom, z.geom);'), '8');
+  });
+  it('caps ST_Buffer\'s segments per quarter circle', () => {
+    assert.equal(err('SELECT ST_Buffer(geom, 0.01, 2000) FROM places;'), 'this practice database draws at most 64 segments per quarter circle in ST_Buffer');
+    assert.equal(err("SELECT ST_Buffer(geom, 0.01, 'quad_segs=65') FROM places;"), 'this practice database draws at most 64 segments per quarter circle in ST_Buffer');
+    assert.equal(q('SELECT ST_NPoints(ST_Buffer(geom, 0.01, 64)) FROM places LIMIT 1;'), '257');
+    assert.equal(q("SELECT ST_NPoints(ST_Buffer(geom, 0.01, 'quad_segs=4')) FROM places LIMIT 1;"), '17');
   });
   it('caps a runaway query with one error line', () => {
     assert.match(err('SELECT count(*) FROM stones a, stones b, stones c, stones d, stones e'), /stops a join at|ran too long/);
@@ -79,7 +114,8 @@ describe('geometry', () => {
     assert.deepEqual([...G.centroid(g('MULTIPOINT(0 0, 2 0, 4 6)')).c], [2, 2]);
     assert.equal(G.wkt(G.hull(g('MULTIPOINT(0 0, 2 0, 1 1, 2 2, 0 2)'))), 'POLYGON((0 0,0 2,2 2,2 0,0 0))');
     assert.equal(G.buffer(g('POINT(0 0)'), 1).c[0].length, 33);
-    assert.ok(Math.abs(G.sphere(g('POINT(0 0)'), g('POINT(1 0)')) - 6370986 * Math.PI / 180) < 1e-6);
+    assert.ok(Math.abs(G.sphere(g('POINT(0 0)'), g('POINT(1 0)')) - 6371008.7714 * Math.PI / 180) < 1e-6);
+    assert.equal(G.sphere(g('POINT(0 0)'), g('POINT(1 0)')).toFixed(2), '111195.08', 'PostGIS 3 gives 111195.08 m for a degree at the equator');
   });
 });
 

@@ -1,7 +1,7 @@
 /* PostGIS Quest database: the function registry and the executor. A query is compiled once against its tables (so a
    wrong column or function is an error before any row is read, as in PostgreSQL), then run as nested loops over the small
-   world tables. PQ.run(db, sql) never throws: it returns {ok, results, error}. Values are JS numbers, strings, booleans,
-   null, geometries (PQ.geo) and boxes {box:[xmin,ymin,xmax,ymax]}. DOM-free. */
+   world tables. PQ.run(db, sql) never throws: it returns {ok, results, error}. Values are JS numbers, numeric values (PQ.Dec),
+   strings, booleans, null, geometries (PQ.geo) and boxes {box:[xmin,ymin,xmax,ymax]}. DOM-free. */
 (()=>{
 'use strict';
 const PQ=globalThis.PQ=globalThis.PQ||{};
@@ -24,6 +24,22 @@ function fits(t,want){
   if(want==='geometry')return t==='geometry';
   return false;
 }
+/* a numeric value: a Number that remembers its scale, the digits after the point psql shows (round(x, 4) gives 0.0020,
+   7.0 / 2 gives 3.5000000000000000). The arithmetic is still in doubles, so digits past the 15th significant one print as
+   zeros where PostgreSQL's exact numeric would go on (1.0 / 3 shows 0.33333333333333300000, not 0.33333333333333333333). */
+class Dec extends Number{constructor(v,s){super(v);this.s=s;}}
+const dec=(v,s)=>{s=Math.max(0,Math.min(1000,s|0));return new Dec(+(+v).toFixed(Math.min(s,100)),s);};
+const plain=v=>v instanceof Number?+v:v;
+// the scale numeric_in gives a decimal text: its digits after the point, less the exponent
+const scaleOf=t=>{const m=/^[-+]?\d*(?:\.(\d*))?(?:[eE]([-+]?\d+))?$/.exec(String(t).trim());return m?Math.max(0,(m[1]||'').length-(+m[2]||0)):0;};
+// a double as numeric: PostgreSQL keeps 15 significant digits
+const fromFloat=n=>{const t=+(+n).toPrecision(15);return dec(t,scaleOf(String(t)));};
+const scaleOfVal=v=>v instanceof Dec?v.s:Number.isInteger(+v)?0:scaleOf(String(+v));
+/* the scale of a numeric division, after PostgreSQL's select_div_scale: at least 16 significant digits, and no fewer
+   digits after the point than either side has. Weights and first digits are in base 10000, as numeric stores them. */
+const nbase=v=>{v=Math.abs(v);if(!v)return [0,0];let w=Math.floor(Math.log10(v)/4),f=Math.floor(v/10000**w+1e-9);if(f>=10000){w++;f=Math.floor(v/10000**w+1e-9);}else if(f<1){w--;f=Math.floor(v/10000**w+1e-9);}return [w,f];};
+const divScale=(l,r)=>{const [w1,f1]=nbase(+l),[w2,f2]=nbase(+r);let q=w1-w2;if(f1<=f2)q--;return Math.min(1000,Math.max(16-4*q,scaleOfVal(l),scaleOfVal(r),0));};
+PQ.Dec=Dec;
 const SHOWTYPE={float8:'double precision',int:'integer',anynum:'numeric'};
 const tname=t=>SHOWTYPE[t]||t;
 // read a quoted literal as the type it is used as
@@ -32,12 +48,12 @@ function coerce(v,want,pos){
   if(want==='geometry'){try{return G.parse(v);}catch(e){throw new E(e.message,pos,e.hint);}}
   if(want==='boolean'){const s=v.trim().toLowerCase();if(['t','true','yes','on','1'].includes(s))return true;if(['f','false','no','off','0'].includes(s))return false;throw new E('invalid input syntax for type boolean: "'+v+'"',pos);}
   if(isNum(want)||want==='float8'||want==='int'||want==='anynum'){const s=v.trim();if(!/^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(s))throw new E('invalid input syntax for type '+(want==='int'||want==='integer'?'integer':want==='float8'?'double precision':'numeric')+': "'+v+'"',pos);
-    if((want==='int'||want==='integer'||want==='bigint')&&!/^[-+]?\d+$/.test(s))throw new E('invalid input syntax for type integer: "'+v+'"',pos);return +s;}
+    if((want==='int'||want==='integer'||want==='bigint')&&!/^[-+]?\d+$/.test(s))throw new E('invalid input syntax for type integer: "'+v+'"',pos);return want==='numeric'||want==='anynum'?dec(+s,scaleOf(s)):+s;}
   return v;
 }
 function cast(v,from,to,pos){
   if(v===null)return null;
-  if(to==='text'){if(from==='geometry')return G.hex(v);if(from==='box2d')return showBox(v);if(from==='boolean')return v?'true':'false';if(typeof v==='number')return show(v,from);return String(v);}
+  if(to==='text'){if(from==='geometry')return G.hex(v);if(from==='box2d')return showBox(v);if(from==='boolean')return v?'true':'false';if(typeof v==='number'||v instanceof Number)return show(v,from);return String(v);}
   if(to==='geometry'){if(from==='geometry')return v;if(from==='text'||from==='unknown')return coerce(v,'geometry',pos);if(from==='box2d'){const [a,b,c,d]=v.box;return G.box(a,b,c,d,0);}throw new E('cannot cast type '+from+' to geometry',pos);}
   if(to==='box2d'){if(from==='geometry'){const b=G.bbox(v);return {box:[b.xmin,b.ymin,b.xmax,b.ymax]};}throw new E('cannot cast type '+from+' to box2d',pos);}
   if(to==='boolean'){if(from==='boolean')return v;if(from==='integer')return v!==0;if(from==='text'||from==='unknown')return coerce(v,'boolean',pos);throw new E('cannot cast type '+from+' to boolean',pos);}
@@ -47,7 +63,8 @@ function cast(v,from,to,pos){
     else if(from==='boolean'){if(to!=='integer')throw new E('cannot cast type boolean to '+to,pos);n=v?1:0;}
     else if(!isNum(from))throw new E('cannot cast type '+from+' to '+to,pos);
     if(to==='integer'||to==='bigint'){n=Math.sign(n)*Math.round(Math.abs(n));if(to==='integer'&&Math.abs(n)>2147483647)throw new E('integer out of range',pos);}
-    return n;
+    if(to==='numeric')return n instanceof Dec?n:from==='double precision'?fromFloat(n):dec(n,0);
+    return +n;
   }
   throw new E('cannot cast type '+from+' to '+to,pos);
 }
@@ -61,12 +78,24 @@ function showFloat(n){
   if(a<1e-4||a>=1e15){const [m,e]=n.toExponential().split('e');const x=+e;return m+'e'+(x<0?'-':'+')+String(Math.abs(x)).padStart(2,'0');}
   return String(n);
 }
+// numeric output: exactly its scale's digits after the point; past 15 significant digits, zeros (see Dec)
+function showDec(v){
+  const x=+v,s=v.s;if(!Number.isFinite(x))return 'NaN';
+  const t=Math.abs(x)<1e21?x.toFixed(Math.min(s,100)):String(x);
+  if(t.replace(/^-?[0.]*/,'').replace('.','').length<=15&&s<=100)return t;
+  const [m,e]=Math.abs(x).toExponential(14).split('e'),E=+e,d=m.replace('.','');
+  let ip,fp;
+  if(E>=0){ip=d.slice(0,E+1).padEnd(E+1,'0');fp=d.slice(E+1);}else{ip='0';fp='0'.repeat(-E-1)+d;}
+  fp=fp.slice(0,s).padEnd(s,'0');
+  return (x<0?'-':'')+ip+(s?'.'+fp:'');
+}
 const showBox=v=>'BOX('+G.fmt(v.box[0])+' '+G.fmt(v.box[1])+','+G.fmt(v.box[2])+' '+G.fmt(v.box[3])+')';
 function show(v,t){
   if(v===null||v===undefined)return '';
   if(t==='geometry'||G.isGeom(v))return G.hex(v);
   if(t==='box2d'||(v&&v.box))return showBox(v);
   if(typeof v==='boolean')return v?'t':'f';
+  if(v instanceof Dec)return showDec(v);
   if(typeof v==='number'){if(t==='double precision')return showFloat(v);if(t==='numeric')return showFloat(v).includes('e')?String(+v.toPrecision(15)):String(v);return String(v);}
   return String(v);
 }
@@ -131,10 +160,12 @@ for(const [n,f,P] of [['st_intersects','intersects','ST_Intersects'],['st_disjoi
 def('st_centroid',['geometry'],'geometry',a=>G.centroid(a[0]));
 def('st_envelope',['geometry'],'geometry',a=>G.envelope(a[0]));
 def('st_convexhull',['geometry'],'geometry',a=>G.hull(a[0]));
-const buf=(a,c,q)=>{try{return G.buffer(a[0],a[1],q);}catch(e){throw new E(e.message,c.pos);}};
+const MAXQUAD=64;
+const buf=(a,c,q)=>{if(q>MAXQUAD)throw new E('this practice database draws at most '+MAXQUAD+' segments per quarter circle in ST_Buffer',c.pos);try{return G.buffer(a[0],a[1],q);}catch(e){throw new E(e.message,c.pos);}};
 def('st_buffer',['geometry','float8'],'geometry',(a,c)=>buf(a,c));
-def('st_buffer',['geometry','float8','int'],'geometry',(a,c)=>buf(a,c,Math.max(1,a[2])));
+// the text form first: a quoted literal goes to text, as PostgreSQL resolves it
 def('st_buffer',['geometry','float8','text'],'geometry',(a,c)=>{const m=/quad_segs\s*=\s*(\d+)/i.exec(a[2]);if(!m||a[2].replace(m[0],'').trim())throw new E('this practice database understands only quad_segs=N in buffer parameters',c.pos);return buf(a,c,Math.max(1,+m[1]));});
+def('st_buffer',['geometry','float8','int'],'geometry',(a,c)=>buf(a,c,Math.max(1,a[2])));
 def('st_collect',['geometry','geometry'],'geometry',(a,c)=>{mixed('ST_Collect',a[0],a[1],c.pos);return G.collect([a[0],a[1]]);});
 const pointsUnion=(gs,c)=>{const ok=gs.filter(Boolean);if(!ok.length)return null;if(ok.some(g=>G.dim(g)!==0))throw new E('this practice database runs ST_Union on points only for now',c.pos);
   for(const g of ok)mixed('ST_Union',ok[0],g,c.pos);
@@ -144,8 +175,9 @@ def('st_union',['geometry','geometry'],'geometry',(a,c)=>pointsUnion([a[0],a[1]]
 // aggregates: impl receives the list of argument lists of the group's rows
 const nn=rows=>rows.map(r=>r[0]).filter(v=>v!==null);
 def('count',['any'],'bigint',rows=>nn(rows).length,{agg:true,strict:false});
-def('sum',['anynum'],t=>t[0]==='integer'?'bigint':t[0],rows=>{const v=nn(rows);return v.length?v.reduce((s,x)=>s+x,0):null;},{agg:true,strict:false});
-def('avg',['anynum'],t=>t[0]==='double precision'?t[0]:'numeric',rows=>{const v=nn(rows);return v.length?v.reduce((s,x)=>s+x,0)/v.length:null;},{agg:true,strict:false});
+def('sum',['anynum'],t=>t[0]==='integer'?'bigint':t[0],rows=>{const v=nn(rows);if(!v.length)return null;const s=v.reduce((s,x)=>s+(+x),0);return v.some(x=>x instanceof Dec)?dec(s,Math.max(...v.map(scaleOfVal))):s;},{agg:true,strict:false});
+def('avg',['anynum'],t=>t[0]==='double precision'?t[0]:'numeric',(rows,c,tys)=>{const v=nn(rows);if(!v.length)return null;const s=v.reduce((s,x)=>s+(+x),0);if(tys&&tys[0]==='double precision')return s/v.length;
+  const sum=v.some(x=>x instanceof Dec)?dec(s,Math.max(...v.map(scaleOfVal))):s;return dec(s/v.length,divScale(sum,v.length));},{agg:true,strict:false});
 for(const [n,s] of [['min',-1],['max',1]])def(n,['any'],t=>t[0],(rows,c)=>{const v=nn(rows);if(!v.length)return null;if(G.isGeom(v[0]))throw new E('function '+n+'(geometry) does not exist',c.pos);return v.reduce((m,x)=>cmp(x,m)*s>0?x:m);},{agg:true,strict:false});
 def('st_collect',['geometry'],'geometry',(rows,c)=>{const v=nn(rows);for(const g of v)mixed('ST_Collect',v[0],g,c.pos);return G.collect(v);},{agg:true,strict:false});
 def('st_union',['geometry'],'geometry',(rows,c)=>pointsUnion(nn(rows),c),{agg:true,strict:false});
@@ -157,17 +189,17 @@ def('st_clusterdbscan',['geometry','float8','int'],'integer',(rows,c)=>{const e=
 def('row_number',[],'bigint',rows=>rows.map((_,i)=>i+1),{win:true,ordered:true});
 
 // plain helpers
-def('round',['numeric'],'numeric',a=>Math.sign(a[0])*Math.round(Math.abs(a[0])));
-def('round',['numeric','int'],'numeric',a=>{const f=10**a[1];return Math.sign(a[0])*Math.round(Math.abs(a[0])*f+1e-9)/f;});
+def('round',['numeric'],'numeric',a=>dec(Math.sign(a[0])*Math.round(Math.abs(a[0])),0));
+def('round',['numeric','int'],'numeric',a=>{const f=10**a[1];return dec(Math.sign(a[0])*Math.round(Math.abs(a[0])*f+1e-9)/f,a[1]);});
 def('round',['float8'],'double precision',a=>Math.round(a[0]));
-for(const [n,f] of [['abs',Math.abs],['floor',Math.floor],['ceil',Math.ceil],['ceiling',Math.ceil]])def(n,['anynum'],t=>t[0],a=>f(a[0]));
+for(const [n,f] of [['abs',Math.abs],['floor',Math.floor],['ceil',Math.ceil],['ceiling',Math.ceil]])def(n,['anynum'],t=>t[0],a=>a[0] instanceof Dec?dec(f(+a[0]),n==='abs'?a[0].s:0):f(a[0]));
 def('sqrt',['float8'],'double precision',(a,c)=>{if(a[0]<0)throw new E('cannot take square root of a negative number',c.pos);return Math.sqrt(a[0]);});
 def('pi',[],'double precision',()=>Math.PI);
 def('lower',['text'],'text',a=>a[0].toLowerCase());
 def('upper',['text'],'text',a=>a[0].toUpperCase());
 def('length',['text'],'integer',a=>[...a[0]].length);
 def('coalesce',['any','any'],t=>t.find(x=>x!=='unknown')||'text',a=>a.find(v=>v!==null)??null,{strict:false,variadic:true});
-def('concat',['any'],'text',a=>a.map(v=>v===null?'':typeof v==='boolean'?(v?'t':'f'):G.isGeom(v)?G.hex(v):String(v)).join(''),{strict:false,variadic:true});
+def('concat',['any'],'text',a=>a.map(v=>v===null?'':typeof v==='boolean'?(v?'t':'f'):G.isGeom(v)?G.hex(v):v instanceof Dec?showDec(v):String(v)).join(''),{strict:false,variadic:true});
 
 PQ.FN=FN;
 const KNOWN=Object.keys(FN);
@@ -177,13 +209,14 @@ PQ.closest=closest;
 
 /* ---------- comparing and keying values ---------- */
 function cmp(a,b){
+  a=plain(a);b=plain(b);
   if(a===b)return 0;
   if(typeof a==='number'&&typeof b==='number')return a<b?-1:a>b?1:0;
   if(typeof a==='boolean'&&typeof b==='boolean')return a===b?0:a?1:-1;
   if(G.isGeom(a)&&G.isGeom(b)){const x=G.hex(a),y=G.hex(b);return x<y?-1:x>y?1:0;}
   const x=String(a),y=String(b);return x<y?-1:x>y?1:0;
 }
-const keyOf=v=>v===null?'\u0000N':G.isGeom(v)?'g'+G.hex(v):v&&v.box?'b'+v.box.join(','):typeof v+':'+String(v);
+const keyOf=v=>v instanceof Number?'number:'+(+v):v===null?'\u0000N':G.isGeom(v)?'g'+G.hex(v):v&&v.box?'b'+v.box.join(','):typeof v+':'+String(v);
 PQ.cmp=cmp;PQ.keyOf=keyOf;
 
 /* ---------- compiling ---------- */
@@ -234,8 +267,14 @@ function compileQuery(db,q,parent,ctes){
   const tree=q.from?src(q.from):null;
   const grouped=q.group.length>0||q.cols.some(c=>!c.star&&hasAgg(c.expr))||hasAgg(q.having)||q.order.some(o=>hasAgg(o.expr));
   const st={db,scope,ctes,grouped,groupKeys:[],wins:[],q};
-  // ON conditions see the rels joined so far (all of them here: the names are checked, not the order)
-  for(const [node,f] of joins)if(f.on){node.on=expr(st,f.on,{where:'JOIN/ON'});needBool(node.on,'JOIN/ON',f.on.pos);}
+  // an ON condition sees only the two sides it joins, as in PostgreSQL: an earlier comma item is "invalid reference",
+  // a table joined later is not in FROM yet ("missing FROM-clause entry")
+  const relsOf=nd=>nd.kind==='join'?[...relsOf(nd.L),...relsOf(nd.R)]:[nd.rel];
+  for(const [node,f] of joins)if(f.on){
+    const seen=relsOf(node),first=scope.rels.indexOf(seen[0]);
+    const sc={rels:seen,parent:scope.parent,width:scope.width,hidden:scope.rels.filter(r=>!seen.includes(r)).map(r=>({r,later:scope.rels.indexOf(r)>first}))};
+    node.on=expr({...st,scope:sc},f.on,{where:'JOIN/ON'});needBool(node.on,'JOIN/ON',f.on.pos);
+  }
   const where=q.where?expr(st,q.where,{where:'WHERE'}):null;
   if(where)needBool(where,'WHERE',q.where.pos);
   st.groupKeys=q.group.map(g=>{
@@ -378,6 +417,11 @@ function findCol(scope,n,quiet){
     if(hits.length)return hits[0];
   }
   if(quiet)return null;
+  const h=(scope.hidden||[]).find(x=>n.table?x.r.alias===n.table:x.r.cols.some(c=>c.name===n.name));
+  if(h&&h.later&&n.table)throw new E('missing FROM-clause entry for table "'+n.table+'"',n.pos,'Table "'+n.table+'" is joined after this ON, so this ON cannot use it yet.');
+  if(h&&h.later)throw new E('column "'+n.name+'" does not exist',n.pos,'There is a column named "'+n.name+'" in table "'+h.r.alias+'", but it is joined after this ON, so this ON cannot use it yet.');
+  if(h&&n.table)throw new E('invalid reference to FROM-clause entry for table "'+n.table+'"',n.pos,'There is an entry for table "'+n.table+'", but it cannot be referenced from this part of the query.');
+  if(h)throw new E('column "'+n.name+'" does not exist',n.pos,'There is a column named "'+n.name+'" in table "'+h.r.alias+'", but it cannot be referenced from this part of the query.');
   if(n.table)throw new E('missing FROM-clause entry for table "'+n.table+'"',n.pos,scope.rels.length?'The tables in FROM are called '+scope.rels.map(r=>r.alias).join(', ')+' here.':null);
   throw new E('column "'+n.name+'" does not exist',n.pos,hintCol(scope,n.name));
 }
@@ -403,7 +447,7 @@ function expr(st,n,o){
   // inside a grouped query, a whole expression that is a GROUP BY key is fine as it is
   if(st.grouped&&st.inGroup&&!st.aggDepth&&!st.groupOk&&st.groupKeys.some(g=>strip(g.node)===strip(n))){st.groupOk=true;try{return expr(st,n,o);}finally{st.groupOk=false;}}
   switch(n.t){
-    case 'lit':return {ty:n.ty,ev:()=>n.v,name:null};
+    case 'lit':{if(n.ty==='numeric'&&n.v!==null){const d=dec(n.v,scaleOf(n.raw??n.v));return {ty:n.ty,ev:()=>d,name:null};}return {ty:n.ty,ev:()=>n.v,name:null};}
     case 'col':{
       const h=findCol(scope,n);
       const col=h.rel.cols[h.idx],at=h.rel.off+h.idx,d=h.depth;
@@ -416,11 +460,20 @@ function expr(st,n,o){
       if(a.ty==='geometry'&&isNum(n.to))throw new E('cannot cast type geometry to '+n.to,n.pos);
       return {ty:n.to,ev:x=>cast(a.ev(x),a.ty,n.to,n.pos),name:a.name||(n.to==='text'?'text':n.to==='geometry'?'geometry':n.to),cluster:a.cluster};
     }
-    case 'neg':{const a=expr(st,n.a,o);if(!isNum(a.ty)&&a.ty!=='unknown')throw new E('operator does not exist: - '+a.ty,n.pos);return {ty:a.ty==='unknown'?'numeric':a.ty,ev:x=>{const v=a.ev(x);return v===null?null:-coerce(v,'numeric',n.pos);},name:null};}
+    case 'neg':{const a=expr(st,n.a,o);if(!isNum(a.ty)&&a.ty!=='unknown')throw new E('operator does not exist: - '+a.ty,n.pos);return {ty:a.ty==='unknown'?'numeric':a.ty,ev:x=>{const v=a.ev(x);if(v===null)return null;const w=coerce(v,'numeric',n.pos);return w instanceof Dec?dec(-w,w.s):-w;},name:null};}
     case 'not':{const a=expr(st,n.a,o);needBool(a,'NOT',n.pos);return {ty:'boolean',ev:x=>{const v=a.ev(x);return v===null?null:!v;},name:null};}
     case 'isnull':{const a=expr(st,n.a,o);return {ty:'boolean',ev:x=>(a.ev(x)===null)!==n.not,name:null};}
     case 'istrue':{const a=expr(st,n.a,o);needBool(a,'IS '+(n.v?'TRUE':'FALSE'),n.pos);return {ty:'boolean',ev:x=>(a.ev(x)===n.v)!==n.not,name:null};}
-    case 'distinctfrom':{const a=expr(st,n.a,o),b=expr(st,n.b,o);return {ty:'boolean',ev:x=>(keyOf(a.ev(x))!==keyOf(b.ev(x)))!==n.not,name:null};}
+    case 'distinctfrom':{
+      // a quoted literal is read as the other side's type first, as for =
+      const a=expr(st,n.a,o),b=expr(st,n.b,o);compareTypes(a.ty,b.ty,'=',n.pos);
+      return {ty:'boolean',name:null,ev:x=>{
+        let l=a.ev(x),r=b.ev(x);
+        if(l!==null&&a.ty==='unknown'&&b.ty!=='unknown')l=coerce(l,b.ty,n.pos);
+        if(r!==null&&b.ty==='unknown'&&a.ty!=='unknown')r=coerce(r,a.ty,n.pos);
+        const same=l===null||r===null?l===r:G.isGeom(l)||G.isGeom(r)?G.isGeom(l)&&G.isGeom(r)&&G.hex(l)===G.hex(r):cmp(l,r)===0&&typeof plain(l)===typeof plain(r);
+        return same===n.not;}};
+    }
     case 'bin':return binary(st,n,o);
     case 'in':{
       const a=expr(st,n.a,o),list=n.list.map(e=>expr(st,e,o));
@@ -482,7 +535,7 @@ function binary(st,n,o){
   }
   if(op==='||'){
     if(a.ty==='geometry'||b.ty==='geometry')throw new E('operator does not exist: '+a.ty+' || '+b.ty,n.pos);
-    return nameless('text',x=>{const l=a.ev(x),r=b.ev(x);if(l===null||r===null)return null;const s=(v,t)=>typeof v==='number'?show(v,t):typeof v==='boolean'?(v?'true':'false'):String(v);return s(l,a.ty)+s(r,b.ty);});
+    return nameless('text',x=>{const l=a.ev(x),r=b.ev(x);if(l===null||r===null)return null;const s=(v,t)=>typeof v==='number'||v instanceof Number?show(v,t):typeof v==='boolean'?(v?'true':'false'):String(v);return s(l,a.ty)+s(r,b.ty);});
   }
   if(['=','<>','<','>','<=','>='].includes(op)){
     if((a.ty==='geometry'||b.ty==='geometry')&&!['=','<>'].includes(op)&&!(a.ty==='geometry'&&b.ty==='geometry'))throw new E('operator does not exist: '+a.ty+' '+op+' '+b.ty,n.pos);
@@ -503,11 +556,12 @@ function binary(st,n,o){
   return nameless(ty,x=>{
     let l=a.ev(x),r=b.ev(x);if(l===null||r===null)return null;
     l=coerce(l,'numeric',n.pos);r=coerce(r,'numeric',n.pos);
-    switch(op){
-      case '+':return l+r;case '-':return l-r;case '*':return l*r;
-      case '/':if(r===0)throw new E('division by zero',n.pos);return intish?Math.trunc(l/r):l/r;
-      default:if(r===0)throw new E('division by zero',n.pos);return l%r;
-    }
+    if((op==='/'||op==='%')&&+r===0)throw new E('division by zero',n.pos);
+    const v=op==='+'?l+r:op==='-'?l-r:op==='*'?l*r:op==='/'?(intish?Math.trunc(l/r):l/r):l%r;
+    if(ty!=='numeric')return v;
+    // numeric keeps a scale: the larger one for + - %, the sum for *, PostgreSQL's division scale for /
+    const sl=scaleOfVal(l),sr=scaleOfVal(r);
+    return dec(v,op==='*'?sl+sr:op==='/'?divScale(l,r):Math.max(sl,sr));
   });
 }
 function call(st,n,o){
@@ -558,7 +612,7 @@ function call(st,n,o){
   const want=i=>f.variadic?f.params[0]:f.params[i];
   const c={pos:n.pos,argPos:n.args.map(a=>a.pos)};
   const name=n.name;
-  const prep=(vals)=>vals.map((v,i)=>{if(tys[i]==='unknown')return coerce(v,want(i)==='int'?'integer':want(i),n.args[i]?.pos);if(want(i)==='int'&&typeof v==='number'&&!Number.isInteger(v))return Math.round(v);return v;});
+  const prep=(vals)=>vals.map((v,i)=>{if(v instanceof Dec&&!['numeric','anynum','any'].includes(want(i)))v=+v;if(tys[i]==='unknown')return coerce(v,want(i)==='int'?'integer':want(i),n.args[i]?.pos);if(want(i)==='int'&&typeof v==='number'&&!Number.isInteger(v))return Math.round(v);return v;});
   if(isWin){
     const id=st.wins.length,part=n.over.partition.map(e=>expr(st,e,{where:'window'}));
     const ord=n.over.order.map(x=>({c:expr(st,x.expr,{where:'window'}),desc:x.desc,nulls:x.nulls}));
@@ -572,7 +626,7 @@ function call(st,n,o){
       const g=x.group||[];charge(st.db,g.length);
       let rows=n.star?g.map(()=>[1]):g.map(r=>prep(args.map(a=>a.ev({row:r,parent:x.parent}))));
       if(distinct){const seen=new Set();rows=rows.filter(r=>{const k=r.map(keyOf).join('\u0001');if(seen.has(k))return false;seen.add(k);return true;});}
-      return f.impl(rows,c);
+      return f.impl(rows,c,tys);
     }};
   }
   const strict=f.strict!==false;

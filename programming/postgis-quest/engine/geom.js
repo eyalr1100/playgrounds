@@ -217,8 +217,8 @@ G.buffer=(g,r,quad)=>{
   ring.push(ring[0]);
   return {type:'Polygon',srid:g.srid,c:[ring]};
 };
-/* ST_DistanceSphere: haversine on PostGIS's sphere radius, in meters */
-G.R_SPHERE=6370986;
+/* ST_DistanceSphere: haversine on the sphere PostGIS 3 uses, the WGS84 mean radius (2a + b) / 3, in meters */
+G.R_SPHERE=6371008.7714;
 G.sphere=(a,b)=>{
   if(a.type!=='Point'||b.type!=='Point')throw err('this practice database measures ST_DistanceSphere between points only');
   const rad=Math.PI/180,[x1,y1]=a.c,[x2,y2]=b.c;

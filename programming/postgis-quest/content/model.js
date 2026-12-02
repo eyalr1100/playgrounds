@@ -63,6 +63,7 @@ PQ.shape=shape;
 // a value as a comparable key: numbers to 9 significant digits, geometries by their rounded text, NULL apart
 const num=v=>{if(v===0)return '0';return Number(v.toPrecision(9)).toString();};
 function vkey(v){
+  if(v instanceof Number)v=+v;
   if(v===null||v===undefined)return '∅';
   if(typeof v==='number')return 'n'+num(v);
   if(G.isGeom(v))return 'g'+v.srid+':'+G.wkt(JSON.parse(JSON.stringify(v),(k,x)=>typeof x==='number'&&k!=='srid'?+x.toFixed(9):x));
