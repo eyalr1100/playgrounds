@@ -89,15 +89,15 @@ PQ.CH.push({
 
   {title:'Dig here',
    goal:'The treasure is at the well nearest the centre of the thickest gathering. Add the last query as a second named result, <code>centre</code>, and show the name of the one well nearest to it with <code>&lt;-&gt;</code>.',
-   anat:[['WITH c AS (...),','kw','the clusters'],['centre AS (...)','kw','the biggest one\'s middle'],['FROM wells w, centre','tbl'],['ORDER BY w.geom <-> centre.geom','op','nearest first'],['LIMIT 1','kw']],
-   how:['The full query names two results with <code>WITH</code>, then pairs every well with the centre and keeps the nearest one.',
+   anat:[['WITH c AS (...),','kw','the clusters'],['centre AS (...)','kw','the biggest one\'s middle'],['FROM wells','tbl'],['ORDER BY geom <-> (SELECT geom FROM centre)','op','nearest first'],['LIMIT 1','kw']],
+   how:['The full query names two results with <code>WITH</code>, then sorts the wells by their distance to the centre and keeps the nearest one.',
      '<code>WITH c AS (...), centre AS (...)</code> names two results, separated by a comma; the second may read the first.',
      '<code>centre</code> is the last mission\'s query, keeping just its point as <code>geom</code>.',
-     '<code>FROM wells w, centre ORDER BY w.geom &lt;-&gt; centre.geom LIMIT 1</code> pairs every well with that one point and keeps the nearest.'],
+     '<code>ORDER BY geom &lt;-&gt; (SELECT geom FROM centre) LIMIT 1</code> fetches that one point with a subquery, as in chapter 5, and keeps the nearest well.'],
    explain:'You have just chained everything Gullhaven taught: clustering with a window function, <code>WITH</code>, grouping, a centroid of a collection and a nearest-neighbour search. That is a real spatial analysis, written in one query.',
-   hint:'<code>WITH c AS (SELECT '+DB+' AS cid, geom FROM stones), centre AS (SELECT ST_Centroid(ST_Collect(geom)) AS geom FROM c WHERE cid IS NOT NULL GROUP BY cid ORDER BY count(*) DESC LIMIT 1) SELECT w.name FROM wells w, centre ORDER BY w.geom &lt;-&gt; centre.geom LIMIT 1;</code>',
-   answer:'WITH c AS (SELECT '+DB+' AS cid, geom FROM stones), centre AS (SELECT ST_Centroid(ST_Collect(geom)) AS geom FROM c WHERE cid IS NOT NULL GROUP BY cid ORDER BY count(*) DESC LIMIT 1) SELECT w.name FROM wells w, centre ORDER BY w.geom <-> centre.geom LIMIT 1;',
-   wrong:["SELECT name FROM wells WHERE name = 'Wishing Well';",'WITH c AS (SELECT '+DB+' AS cid, geom FROM stones), centre AS (SELECT ST_Centroid(ST_Collect(geom)) AS geom FROM c WHERE cid IS NOT NULL GROUP BY cid ORDER BY count(*) LIMIT 1) SELECT w.name FROM wells w, centre ORDER BY w.geom <-> centre.geom LIMIT 1;',"SELECT w.name FROM wells w, places p WHERE p.name = 'Old Oak' ORDER BY w.geom <-> p.geom LIMIT 1;"],
+   hint:'<code>WITH c AS (SELECT '+DB+' AS cid, geom FROM stones), centre AS (SELECT ST_Centroid(ST_Collect(geom)) AS geom FROM c WHERE cid IS NOT NULL GROUP BY cid ORDER BY count(*) DESC LIMIT 1) SELECT name FROM wells ORDER BY geom &lt;-&gt; (SELECT geom FROM centre) LIMIT 1;</code>',
+   answer:'WITH c AS (SELECT '+DB+' AS cid, geom FROM stones), centre AS (SELECT ST_Centroid(ST_Collect(geom)) AS geom FROM c WHERE cid IS NOT NULL GROUP BY cid ORDER BY count(*) DESC LIMIT 1) SELECT name FROM wells ORDER BY geom <-> (SELECT geom FROM centre) LIMIT 1;',
+   wrong:["SELECT name FROM wells WHERE name = 'Wishing Well';",'WITH c AS (SELECT '+DB+' AS cid, geom FROM stones), centre AS (SELECT ST_Centroid(ST_Collect(geom)) AS geom FROM c WHERE cid IS NOT NULL GROUP BY cid ORDER BY count(*) LIMIT 1) SELECT name FROM wells ORDER BY geom <-> (SELECT geom FROM centre) LIMIT 1;',"SELECT name FROM wells ORDER BY geom <-> (SELECT geom FROM places WHERE name = 'Old Oak') LIMIT 1;"],
    check:need({reads:['stones','wells'],calls:['st_clusterdbscan','st_centroid'],has:['with','order','limit'],tip:'That is a well, but not the one nearest the centre of the thickest gathering. Check that <code>centre</code> keeps the biggest group (<code>ORDER BY count(*) DESC</code>).'})},
   ]});
 })();

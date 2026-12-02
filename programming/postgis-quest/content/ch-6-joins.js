@@ -1,4 +1,4 @@
-/* PostGIS Quest chapter 6: joins and counts. JOIN ... ON a predicate, GROUP BY with count(*), LEFT JOIN and
+/* PostGIS Quest chapter 6: joins and counts. A join where one row meets many, GROUP BY with count(*), LEFT JOIN and
    count(column) for zones with no well, the ST_Collect aggregate, ST_ConvexHull, and a centroid per group. DOM-free. */
 (()=>{
 'use strict';
@@ -7,24 +7,24 @@ const need=PQ.need;
 PQ.CH.push({
   name:'Joins and counts',badge:'Well Keeper\'s Tally',
   story:'Behind the lighthouse lens, Odile left the well keeper\'s tally: how many wells each zone holds, and where they cluster. Rebuild it from the map, one group at a time.',
-  intro:'So far a query paired every row of two tables, and <code>WHERE</code> picked the pairs. Real spatial queries pair rows <b>by where they are</b>: a <b>spatial join</b>. Then they sum up each group: how many wells per zone, and what shape they make together.',
-  learned:['JOIN zones z ON ST_Contains(z.geom, w.geom)','GROUP BY z.name','count(*)','LEFT JOIN ... count(w.id)','ST_Collect(geom)','ST_ConvexHull(ST_Collect(geom))'],
+  intro:'Chapter 4 paired two tables with <code>JOIN ... ON</code> and then kept one zone. Leave the <code>WHERE</code> off and the join pairs rows <b>by where they are</b> across the whole island: a <b>spatial join</b>. Then sum up each group: how many wells per zone, and what shape they make together.',
+  learned:['JOIN zones z ON ST_Intersects(t.geom, z.geom)','GROUP BY z.name','count(*)','LEFT JOIN ... count(w.id)','ST_Collect(geom)','ST_ConvexHull(ST_Collect(geom))'],
   missions:[
-  {title:'A spatial join',
-   goal:'Pair every well with the zone it lies in, using <code>JOIN zones z ON ST_Contains(z.geom, w.geom)</code>. Show the well\'s name and the zone\'s name.',
-   anat:[['FROM wells w','tbl'],['JOIN','kw','pair with'],['zones z','tbl'],['ON','kw','when'],['ST_Contains(z.geom, w.geom)','fn','the zone holds the well']],
-   how:['<code>SELECT w.name, z.name FROM wells w JOIN zones z ON ST_Contains(z.geom, w.geom);</code> lists each well next to the zone it is in.',
-     '<code>JOIN zones z</code> pairs the wells with the zones, like the comma did.',
-     '<code>ON</code> gives the condition a pair must meet to be kept: here, the zone contains the well.',
-     'Wells outside every zone have no partner, so they are not listed: six rows.'],
-   explain:'<code>JOIN ... ON</code> is the comma and a <code>WHERE</code> in one: same rows, but the pairing condition sits next to the table it is about, and the <code>WHERE</code> is free for everything else.',
-   hint:'<code>SELECT w.name, z.name FROM wells w JOIN zones z ON ST_Contains(z.geom, w.geom);</code>',
-   answer:'SELECT w.name, z.name FROM wells w JOIN zones z ON ST_Contains(z.geom, w.geom);',
-   wrong:['SELECT w.name, z.name FROM wells w JOIN zones z ON ST_Contains(w.geom, z.geom);','SELECT w.name, z.name FROM wells w, zones z;','SELECT w.name, z.name FROM wells w JOIN zones z ON ST_DWithin(z.geom, w.geom, 0.01);'],
-   check:need({reads:['wells','zones'],calls:['st_contains'],has:['join']})},
+  {title:'One row per meeting',
+   goal:'Which zones does each trail pass through? Join <code>trails t</code> to <code>zones z</code> <code>ON ST_Intersects(t.geom, z.geom)</code>, with no <code>WHERE</code>, and show the trail\'s name and the zone\'s name.',
+   anat:[['FROM trails t','tbl'],['JOIN','kw','pair with'],['zones z','tbl'],['ON','kw','when'],['ST_Intersects(t.geom, z.geom)','fn','the trail meets the zone']],
+   how:['<code>SELECT t.name, z.name FROM trails t JOIN zones z ON ST_Intersects(t.geom, z.geom);</code> lists every trail next to every zone it meets.',
+     'The join keeps one row for each trail and zone that share a point.',
+     'A trail that crosses four zones meets four of them, so it shows up on four rows: the Coast Road does.',
+     'With no <code>WHERE</code>, every such pair on the island is listed: nine rows.'],
+   explain:'A <b>spatial join</b> pairs rows by where they are, and one row can find many partners. That is what makes counting per group, next, worth doing: the join makes the rows, and grouping sums them up.',
+   hint:'<code>SELECT t.name, z.name FROM trails t JOIN zones z ON ST_Intersects(t.geom, z.geom);</code>',
+   answer:'SELECT t.name, z.name FROM trails t JOIN zones z ON ST_Intersects(t.geom, z.geom);',
+   wrong:['SELECT t.name, z.name FROM trails t JOIN zones z ON ST_Contains(z.geom, t.geom);','SELECT t.name, z.name FROM trails t, zones z;',"SELECT t.name, z.name FROM trails t JOIN zones z ON ST_Intersects(t.geom, z.geom) WHERE z.name = 'Gullhaven Village';"],
+   check:need({reads:['trails','zones'],calls:['st_intersects'],has:['join']})},
 
   {title:'Count per zone',
-   goal:'Start the tally: how many wells does each zone hold? Join as before, add <code>GROUP BY z.name</code>, and show each zone\'s name with <code>count(*)</code>.',
+   goal:'Start the tally: how many wells does each zone hold? Join <code>zones z</code> to <code>wells w</code> <code>ON ST_Contains(z.geom, w.geom)</code>, add <code>GROUP BY z.name</code>, and show each zone\'s name with <code>count(*)</code>.',
    anat:[['SELECT','kw'],['z.name, count(*)','fn','the zone and its count'],['JOIN ... ON','kw'],['GROUP BY','kw','one row per'],['z.name','col','zone']],
    how:['<code>SELECT z.name, count(*) FROM zones z JOIN wells w ON ST_Contains(z.geom, w.geom) GROUP BY z.name;</code> counts the wells in each zone.',
      'The join makes one row for each well in a zone.',
