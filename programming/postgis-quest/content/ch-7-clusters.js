@@ -37,7 +37,7 @@ PQ.CH.push({
    answer:'WITH c AS (SELECT ST_ClusterKMeans(geom, 3) OVER () AS cid FROM stones) SELECT cid, count(*) FROM c GROUP BY cid;',
    wrong:['SELECT count(*) FROM stones;','WITH c AS (SELECT ST_ClusterKMeans(geom, 2) OVER () AS cid FROM stones) SELECT cid, count(*) FROM c GROUP BY cid;','SELECT mark, count(*) FROM stones GROUP BY mark;'],
    check:need({reads:['stones'],calls:['st_clusterkmeans','count'],has:['with','group'],extra:c=>{
-     const n=c.cols.findIndex(x=>x.name==='count');
+     const n=c.cols.findIndex(x=>x.type==='bigint'); // count returns bigint, the cluster id is integer; the name may be an alias
      if(n<0)return 'Count each group with <code>count(*)</code>.';
      const got=c.rows.map(r=>r[n]).sort((a,b)=>a-b).join(','),want=PQ.reference(PQ.CH[6].missions[1].answer).rows.map(r=>r[1]).sort((a,b)=>a-b).join(',');
      return got===want||'Count the stones per <code>cid</code>: one row per group.';}})},

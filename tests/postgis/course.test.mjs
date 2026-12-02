@@ -1,4 +1,5 @@
-// PostGIS Quest course rules: own action only (AGENTS.md rule 5), code in prose (rule 10) and teach before use (rule 12).
+// PostGIS Quest course rules: tables paired with JOIN, code in prose (rule 10) and teach before use (rule 12). Own action
+// only (rule 5) is in own-action.test.mjs.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { load } from './harness.mjs';
@@ -6,21 +7,6 @@ import { load } from './harness.mjs';
 const PQ = load();
 const flat = [];
 PQ.CH.forEach((c, ci) => c.missions.forEach((m, mi) => flat.push({ m, ci, mi })));
-
-// A check reads only the query just run. These plain queries teach none of the missions on their own.
-const UNRELATED = ['SELECT * FROM places;', 'SELECT 1;', 'SELECT count(*) FROM stones;', 'SELECT name, geom FROM zones;', 'SELECT * FROM wells;'];
-describe('an unrelated query never completes a mission', () => {
-  for (const { m, ci, mi } of flat) it(`${ci}.${mi} ${m.title}`, () => {
-    for (const s of UNRELATED.filter(s => s !== m.answer)) assert.notEqual(PQ.runMission(m, s), true, s);
-  });
-});
-describe('every check depends only on its own run', () => {
-  it('a session that passed and then ran something else is judged on the new run', () => {
-    const m = PQ.CH[0].missions[0], s = PQ.session(m);
-    s.run(m.answer); assert.equal(s.check(), true);
-    s.run('SELECT 1;'); assert.notEqual(s.check(), true);
-  });
-});
 
 // Two tables are paired with JOIN ... ON, never a comma: a comma join gets the JOIN tip, even when its rows are right.
 describe('a comma join never completes a mission', () => {
@@ -32,9 +18,20 @@ describe('a comma join never completes a mission', () => {
     assert.equal(PQ.reference(s).rows.length, PQ.reference(m.answer).rows.length, 'the comma query gives the same rows');
     assert.match(String(PQ.runMission(m, s)), /JOIN \.\.\. ON/);
   });
-  it('every answer pairs tables without a comma', () => {
-    for (const { m, ci, mi } of flat) assert.ok(!/\bFROM\s+\w+\s+\w+\s*,/i.test(m.answer), `${ci}.${mi}`);
+  const comma = sql => PQ.shape(PQ.run(PQ.freshDb(), sql).stmts).has.has('comma');
+  it('the shape sees every way to write a comma join', () => {
+    for (const s of ['SELECT 1 FROM wells, zones;', 'SELECT 1 FROM wells AS w, zones z;', 'WITH c AS (SELECT geom FROM places) SELECT 1 FROM c, wells w;',
+      'SELECT 1 FROM wells w JOIN zones z ON ST_Contains(z.geom, w.geom), trails t;']) assert.ok(comma(s), s);
+    assert.ok(!comma('SELECT 1 FROM wells w JOIN zones z ON ST_Contains(z.geom, w.geom);'));
   });
+  it('every answer pairs tables without a comma', () => {
+    for (const { m, ci, mi } of flat) assert.ok(!comma(m.answer), `${ci}.${mi}`);
+  });
+});
+
+// A check finds a column by what it holds, not by its name: the alias the course teaches must not fail a mission.
+it('the WITH mission accepts count(*) AS n', () => {
+  assert.equal(PQ.runMission(PQ.CH[6].missions[1], 'WITH c AS (SELECT ST_ClusterKMeans(geom, 3) OVER () AS cid FROM stones) SELECT cid, count(*) AS n FROM c GROUP BY cid;'), true);
 });
 
 // Code in prose: PostGIS functions and SQL keywords in learner text are <code>.
