@@ -24,15 +24,17 @@
 
 ## Tasks
 
-- [ ] **1. Commit scope.** Add `postgis` to `commitlint.config.mjs` and the scopes list in `CONTRIBUTING.md`.
-- [ ] **2. SQL front end** (`engine/sql.js`, `tests/postgis/sql.test.mjs`): lexer, parser, PostgreSQL error wording.
-- [ ] **3. Geometry** (`engine/geom.js`, `tests/postgis/geom.test.mjs`): WKT/EWKT, EWKB hex, measures, centroid, hull, buffer, sphere distance.
-- [ ] **4. Predicates** (`engine/relate.js`, `tests/postgis/relate.test.mjs`).
-- [ ] **5. Clustering** (`engine/cluster.js`, `tests/postgis/cluster.test.mjs`).
-- [ ] **6. Executor and functions** (`engine/db.js`, `tests/postgis/db.test.mjs`): joins, grouping, windows, ordering, caps, output formatting.
-- [ ] **7. World and story** (`content/world.js`, `story.js`).
-- [ ] **8. Mission model** (`content/model.js`): the check context and `PQ.session`.
-- [ ] **9. Chapters 1 to 7, ranks, quick-fire, guide** (`content/ch-*.js`, `content/extras.js`) with `tests/postgis/content.test.mjs`, `own-action.test.mjs`, `codestyle.test.mjs`, `teach.test.mjs`.
-- [ ] **10. Page** (`index.html`, `style.css`, `ui.js`, `app.js`): editor, table, map, quick-fire, guide, 390px layout.
-- [ ] **11. Wiring**: hub card, catalog, trophy loader, ds catalog `EXPECTED`, pristine case, smoke `NAMES` and a quest smoke test, `package.json` `test:engine`, README, AGENTS.md, the `pre-pr-check` skill's syntax loop.
-- [ ] **12. Verify**: `npm run check && npm test`, the syntax loop, play every chapter at 1280px and 390px, light and dark. Flag the `ci.yml` glob change as a follow-up `ci:` PR.
+- [x] **1. Commit scope.** Add `postgis` to `commitlint.config.mjs` and the scopes list in `CONTRIBUTING.md`.
+- [x] **2. SQL front end** (`engine/sql.js`): lexer, parser, PostgreSQL error wording.
+- [x] **3. Geometry** (`engine/geom.js`): WKT/EWKT, EWKB hex, measures, centroid, hull, buffer, sphere distance.
+- [x] **4. Predicates** (`engine/relate.js`).
+- [x] **5. Clustering** (`engine/cluster.js`).
+- [x] **6. Executor and functions** (`engine/db.js`): joins, grouping, windows, ordering, caps, output formatting.
+
+  Tasks 2 to 6 share one test file, `tests/postgis/engine.test.mjs`, with a `describe` block per part (`SQL`: the parser, the executor, errors and caps; `geometry`; `predicates`, edges included; `clustering`) instead of one file per engine file.
+- [x] **7. World and story** (`content/world.js`, `story.js`).
+- [x] **8. Mission model** (`content/model.js`): the check context and `PQ.session`.
+- [x] **9. Chapters 1 to 7, ranks, quick-fire, guide** (`content/ch-*.js`, `content/extras.js`) with `tests/postgis/content.test.mjs` (mission shape, every answer passes, every `wrong` fails), `tests/postgis/own-action.test.mjs` (AGENTS.md rule 5) and `tests/postgis/course.test.mjs` (tables paired with `JOIN`, code in prose, teach before use).
+- [x] **10. Page** (`index.html`, `style.css`, `ui.js`, `app.js`): editor, table, map, quick-fire, guide, 390px layout.
+- [x] **11. Wiring**: hub card, catalog, trophy loader, ds catalog `EXPECTED`, pristine case, smoke `NAMES` and a quest smoke test, `package.json` `test:engine`, README, AGENTS.md, the `pre-pr-check` skill's syntax loop.
+- [x] **12. Verify**: `npm run check && npm test`, the syntax loop, play every chapter at 1280px and 390px, light and dark, and `node tests/postgis/verify-postgis.mjs` against a real PostGIS. Flag the `ci.yml` glob change as a follow-up `ci:` PR.
