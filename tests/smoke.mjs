@@ -6280,9 +6280,14 @@ test('postgis-quest: a point far off the island widens the map and says so', asy
 
 test('postgis-quest: query text and results reach the page as text, never markup', async () => {
   const { ctx, page, errors, run } = await pgPage();
-  await run("SELECT '<img src=x onerror=window.pwned=1>' AS name;");
-  assert.equal(await page.$$eval('#out img, #map img, #hl img', e => e.length), 0);
+  // the payload sits next to a geometry, so it also reaches the map's label, its <title> and the shape list
+  await run("SELECT '<img src=x onerror=window.pwned=1>'::text AS name, geom FROM places LIMIT 1;");
+  assert.equal(await page.$$eval('img', e => e.length), 0, 'the page has no images of its own');
   assert.match(await page.textContent('#out tbody'), /<img src=x/);
+  assert.match(await page.textContent('#map .hit-label'), /<img src=x/);
+  assert.match(await page.textContent('#map .hit-g title'), /<img src=x/);
+  assert.match(await page.textContent('#mapItems'), /<img src=x/);
+  await page.waitForTimeout(200);
   assert.equal(await page.evaluate(() => window.pwned), undefined);
   assert.deepEqual(errors, []);
   await ctx.close();
@@ -6309,6 +6314,26 @@ test('postgis-quest: opening the page does not write a save', async () => {
   await ctx.close();
 });
 
+test('postgis-quest: the header keeps one row with the top rank, from 1280px, in the web fonts', async () => {
+  const all = {};
+  for (let c = 0; c < 7; c++) for (let m = 0; m < 7; m++) all[c + '.' + m] = true;
+  for (const width of [1280, 1366]) {
+    // like the one-row header test, this needs the web fonts that open() blocks
+    const ctx = await browser.newContext({ viewport: { width, height: 900 } });
+    await pgSeed(JSON.stringify({ done: all, xp: 440 }))(ctx);
+    const page = await ctx.newPage();
+    await page.goto(`${base}/programming/postgis-quest/`);
+    await page.evaluate(() => document.fonts.ready);
+    assert.equal(await page.textContent('#rank'), 'Master Cartographer');
+    const spread = await page.evaluate(() => {
+      const mids = [...document.querySelector('header.top').children].map(e => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; });
+      return Math.max(...mids) - Math.min(...mids);
+    });
+    assert.ok(spread < 16, `the header wraps at ${width}px (item centres ${Math.round(spread)}px apart)`);
+    await ctx.close();
+  }
+});
+
 test('postgis-quest: layout at 390px', async () => {
   for (const width of [390, 360]) {
     const { ctx, page, errors, run } = await pgPage({ viewport: { width, height: 800 } });
@@ -6328,11 +6353,20 @@ test('postgis-quest: layout at 390px', async () => {
 });
 
 test('postgis-quest: quick-fire opens per chapter, and a field guide example goes into the editor', async () => {
+  const fresh = await pgPage();
+  await fresh.page.click('.tabs button[data-tab="fire"]');
+  assert.equal(await fresh.page.$$eval('#fStart', b => b.length), 0, 'locked before chapter 1 is done');
+  assert.match(await fresh.page.textContent('#fStage'), /Finish Chapter 1/);
+  assert.deepEqual(fresh.errors, []);
+  await fresh.ctx.close();
   const done = JSON.stringify({ done: Object.fromEntries([0, 1, 2, 3, 4, 5].map(i => ['0.' + i, true])), xp: 60 });
   const { ctx, page, errors } = await pgPage({}, pgSeed(done));
   await page.click('.tabs button[data-tab="fire"]');
   await page.click('#fStart');
   assert.equal(await page.$$eval('#fStage .opt', o => o.length), 4);
+  const asked = await page.innerHTML('#fStage .task');
+  const ch1 = await page.evaluate(() => PQ.QF.filter(q => (q.ch | 0) === 0).map(q => q.c));
+  assert.ok(ch1.includes(asked), `only chapter 1's questions are asked: ${asked}`);
   await page.click('.tabs button[data-tab="guide"]');
   await page.locator('#guide .excmd').first().click();
   assert.equal(await page.isVisible('#tab-quest'), true);

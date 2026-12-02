@@ -59,6 +59,8 @@ const S=[['spiral',-68,38],['wave',-64,42],['spiral',-66,45],['star',-70,41],['w
 const stones={pk:'id',cols:[C('id','integer'),C('mark','text'),C('geom','geometry')],rows:S.map(([m,a,b],i)=>[i+1,m,pt(a,b)])};
 
 PQ.WORLD={island,zones,places,wells,trails,stones};
+// where the map writes a place's name, by place id, when east of it would run into a neighbour's (map only, not a column)
+PQ.LABEL_AT={3:'n',10:'s'};
 // the order the map draws the base layers in, bottom first
 PQ.LAYERS=['island','zones','trails','wells','stones','places'];
 PQ.freshDb=()=>PQ.createDb(PQ.WORLD);

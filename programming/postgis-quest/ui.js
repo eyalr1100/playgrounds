@@ -114,7 +114,7 @@ UI.map=(el,o)=>{
   // graticule
   const span=Math.max(v.xmax-v.xmin,v.ymax-v.ymin),step=STEPS.find(s=>span/s<=7)||90;
   const lab=n=>{const d=step<0.01?3:step<0.1?2:step<1?1:0;return n.toFixed(d)+'°';};
-  for(let x=Math.ceil(v.xmin/step)*step;x<=v.xmax;x+=step){const X=v.px(x);svg+=`<line class="m-grid" x1="${fmtN(X)}" y1="0" x2="${fmtN(X)}" y2="${fmtN(v.H)}"/><text class="m-glab" x="${fmtN(X+3)}" y="${fmtN(v.H-4)}">${lab(x)}</text>`;}
+  for(let x=Math.ceil(v.xmin/step)*step;x<=v.xmax;x+=step){const X=v.px(x);const end=X>W-40;svg+=`<line class="m-grid" x1="${fmtN(X)}" y1="0" x2="${fmtN(X)}" y2="${fmtN(v.H)}"/><text class="m-glab" x="${fmtN(end?X-3:X+3)}" y="${fmtN(v.H-4)}"${end?' text-anchor="end"':''}>${lab(x)}</text>`;}
   for(let y=Math.ceil(v.ymin/step)*step;y<=v.ymax;y+=step){const Y=v.py(y);svg+=`<line class="m-grid" x1="0" y1="${fmtN(Y)}" x2="${W}" y2="${fmtN(Y)}"/><text class="m-glab" x="3" y="${fmtN(Y-3)}">${lab(y)}</text>`;}
   // base layers
   const r0=zoomed?1.5:4;
@@ -128,7 +128,9 @@ UI.map=(el,o)=>{
   if(!zoomed){
     // zone names sit just inside the zone's top edge, clear of the places' labels
     for(const row of W0.zones.rows){const bb=G.bbox(row[3]);if(row[2]==='square')continue;b+=`<text class="m-label dim" x="${fmtN(v.px((bb.xmin+bb.xmax)/2))}" y="${fmtN(v.py(bb.ymax)+12)}" text-anchor="middle">${esc(row[1])}</text>`;}
-    for(const row of W0.places.rows){const c=row[3].c;b+=`<text class="m-label" x="${fmtN(v.px(c[0])+7)}" y="${fmtN(v.py(c[1])+4)}">${esc(row[1])}</text>`;}
+    // a place's name sits east of it, or where PQ.LABEL_AT puts it when its neighbours are close
+    const AT={e:[7,4,''],n:[0,-8,'middle'],s:[0,15,'middle'],w:[-7,4,'end']};
+    for(const row of W0.places.rows){const c=row[3].c,[dx,dy,an]=AT[(PQ.LABEL_AT||{})[row[0]]||'e'];b+=`<text class="m-label" x="${fmtN(v.px(c[0])+dx)}" y="${fmtN(v.py(c[1])+dy)}"${an?` text-anchor="${an}"`:''}>${esc(row[1])}</text>`;}
   }
   // zoomed far out, the island is a speck: ring it and name it so the learner can see where home is
   if(zoomed){const c=G.centroid(W0.island.rows[0][1]).c;b+=`<circle class="hit noise" cx="${fmtN(v.px(c[0]))}" cy="${fmtN(v.py(c[1]))}" r="9"/><text class="m-label" x="${fmtN(v.px(c[0])+12)}" y="${fmtN(v.py(c[1])+4)}">Gullhaven</text>`;}
