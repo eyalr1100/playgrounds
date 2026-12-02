@@ -35,6 +35,19 @@ sh tests/rust/docker-run.sh --version && RUSTC_RUNNER="sh tests/rust/docker-run.
 - `RQ_TMP` is where the temporary program directories go. Snap-packaged docker cannot see the host `/tmp`, so point it at a directory under `$HOME` (create it first) and delete its contents afterwards.
 - `RUST_IMAGE` overrides the pinned image and must be a `@sha256:` digest. The digest used is recorded in `verified.json`.
 
+### PostGIS Quest: verify against a real PostGIS
+
+Any engine, world or mission change needs a run of `tests/postgis/verify-postgis.mjs`. It loads the world into a throwaway PostGIS server and runs every mission answer, wrong query, field-guide example and one-literal query in `tests/postgis/engine.test.mjs`, plus its own edge-case probes, there and in the engine, and exits 1 on any mismatch. It writes nothing. Queries the engine refuses on purpose (`this practice database ...`) are listed as limits and do not fail the run.
+
+```
+# docker (install from https://docs.docker.com/engine/install/); the digest-pinned image (PostgreSQL 17, PostGIS 3.5) is the default
+sh tests/postgis/docker-run.sh --version && node tests/postgis/verify-postgis.mjs
+```
+
+- `PQ_JOBS` is how many queries run at once (default 4).
+- `POSTGIS_IMAGE` overrides the pinned image and must be a `@sha256:` digest.
+- Rows compare in order only under `ORDER BY`, geometries by their coordinates within `1e-9`, cluster columns by their groups, errors by their first line; the header of the script lists every rule.
+
 ## Hard rules
 
 1. **No build step, no framework, no new runtime dependency (dev tooling such as commitlint is fine; the libraries vendored under `math/vendor/` by `tools/vendor-math.sh` are the one approved exception).** Plain browser scripts. Pages must work opened from disk and served by GitHub Pages. Fonts and `acorn`/`typescript` come from CDNs; do not add more without an issue. `typescript` is also a pinned devDependency, used by tests only (`tests/typescript/`); the pages still load it from the CDN.
